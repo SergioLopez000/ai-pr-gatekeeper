@@ -1,6 +1,8 @@
 # Drop-in replacement for `.github/workflows/promote.yml` in `SergioLopez000/android-book-tracker`.
 # Evaluates `origin/main..dev` against linked Issues, `test:*` labels, and `openspec/` specs
 # on a dedicated self-hosted runner before fast-forwarding `dev` -> `main` (staging).
+# Uses a dedicated GitHub App (`GATEKEEPER_APP_ID` / `GATEKEEPER_PRIVATE_KEY`) so `ai-qa-gate`
+# keeps `github.token` strictly read-only and signs reports with its own exogenous bot identity.
 # Only escalates to the `staging` Environment human reviewer when `decision == ESCALATE_HUMAN`.
 name: Promote dev to staging
 
@@ -27,7 +29,6 @@ jobs:
     permissions:
       contents: read
       checks: read
-      issues: write
     outputs:
       sha: "${{ steps.target.outputs.sha }}"
       decision: "${{ steps.evaluate.outputs.decision }}"
@@ -107,9 +108,16 @@ jobs:
           GATEKEEPER_TIMEOUT_SECONDS: "180"
         run: node gatekeeper/dist/src/cli/evaluate-snapshot.cli.js
 
+      - name: Mint ephemeral GitHub App publisher token
+        id: app-token
+        uses: actions/create-github-app-token@v2
+        with:
+          app-id: "${{ secrets.GATEKEEPER_APP_ID }}"
+          private-key: "${{ secrets.GATEKEEPER_PRIVATE_KEY }}"
+
       - name: Step C - Publish QA report on linked issues
         env:
-          PUBLISHER_TOKEN: "${{ github.token }}"
+          PUBLISHER_TOKEN: "${{ steps.app-token.outputs.token }}"
           GATEKEEPER_REPOSITORY: "${{ github.repository }}"
           GATEKEEPER_HEAD_SHA: "${{ steps.target.outputs.sha }}"
           GATEKEEPER_PULL_NUMBER: "0"
@@ -142,7 +150,6 @@ jobs:
     runs-on: ubuntu-24.04
     permissions:
       contents: write
-      issues: write
     steps:
       - name: Checkout target repository
         uses: actions/checkout@v7
@@ -173,10 +180,18 @@ jobs:
           path: gatekeeper
           persist-credentials: false
 
+      - name: Mint ephemeral GitHub App issue token
+        if: needs.ai-qa-gate.outputs.linked_tickets != ''
+        id: app-token
+        uses: actions/create-github-app-token@v2
+        with:
+          app-id: "${{ secrets.GATEKEEPER_APP_ID }}"
+          private-key: "${{ secrets.GATEKEEPER_PRIVATE_KEY }}"
+
       - name: Label promoted issues with qa:approved
         if: needs.ai-qa-gate.outputs.linked_tickets != ''
         env:
-          ISSUE_WRITE_TOKEN: "${{ github.token }}"
+          ISSUE_WRITE_TOKEN: "${{ steps.app-token.outputs.token }}"
           GATEKEEPER_REPOSITORY: "${{ github.repository }}"
           GATEKEEPER_HEAD_SHA: "${{ needs.ai-qa-gate.outputs.sha }}"
           GATEKEEPER_TICKET_NUMBERS: "${{ needs.ai-qa-gate.outputs.linked_tickets }}"
