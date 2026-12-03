@@ -264,4 +264,76 @@ describe('GitHubPromotionFinalizerAdapter', () => {
       { issueNumber: 17, labelAdded: true, boardTransition: 'moved' },
     ]);
   });
+
+  it('supports skipLabel mode with projectToken alone and without calling REST /labels', async () => {
+    let labelEndpointCalled = false;
+
+    const fetchFn: HttpFetchFn = async (url, init) => {
+      if (url.includes('/labels')) {
+        labelEndpointCalled = true;
+        return jsonResponse({});
+      }
+
+      if (url.endsWith('/graphql')) {
+        const parsed = JSON.parse(init?.body ?? '{}') as {
+          query: string;
+          variables: Record<string, unknown>;
+        };
+
+        if (parsed.query.includes('repository(owner:$owner,name:$name)')) {
+          return jsonResponse({
+            data: {
+              repository: {
+                issue: {
+                  id: 'ISSUE_NODE_18',
+                  projectItems: {
+                    nodes: [
+                      {
+                        id: 'PVTI_18',
+                        project: { id: LIBROS_LEIDOS_BOARD_CONFIG.projectId },
+                        fieldValueByName: {
+                          optionId: LIBROS_LEIDOS_BOARD_CONFIG.options.inDevQa,
+                        },
+                      },
+                    ],
+                  },
+                },
+              },
+            },
+          });
+        }
+
+        if (parsed.query.includes('updateProjectV2ItemFieldValue')) {
+          assert.equal(parsed.variables.o, LIBROS_LEIDOS_BOARD_CONFIG.options.done);
+          return jsonResponse({
+            data: {
+              updateProjectV2ItemFieldValue: {
+                projectV2Item: { id: 'PVTI_18' },
+              },
+            },
+          });
+        }
+      }
+
+      return jsonResponse({}, 404);
+    };
+
+    const finalizer = new GitHubPromotionFinalizerAdapter({
+      skipLabel: true,
+      projectToken: 'ghp_project_token',
+      boardConfig: LIBROS_LEIDOS_BOARD_CONFIG,
+      fetchFn,
+    });
+
+    const outcomes = await finalizer.finalizeStagingPromotion({
+      repository: 'SergioLopez000/android-book-tracker',
+      headSha: 'sha-dev-18',
+      ticketNumbers: [18],
+    });
+
+    assert.equal(labelEndpointCalled, false);
+    assert.deepEqual(outcomes, [
+      { issueNumber: 18, labelAdded: false, boardTransition: 'moved' },
+    ]);
+  });
 });

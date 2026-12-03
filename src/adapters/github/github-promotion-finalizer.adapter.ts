@@ -52,7 +52,8 @@ export const LIBROS_LEIDOS_BOARD_CONFIG: ProjectBoardConfig = {
  * Configuration options for `GitHubPromotionFinalizerAdapter`.
  */
 export interface GitHubPromotionFinalizerOptions {
-  readonly issueToken: string;
+  readonly issueToken?: string;
+  readonly skipLabel?: boolean;
   readonly projectToken?: string;
   readonly boardConfig?: ProjectBoardConfig;
   readonly qaApprovedLabel?: string;
@@ -181,7 +182,8 @@ function isOnlyIssueNotFoundError(errors: readonly GraphQLErrorPayload[]): boole
  * Project v2 cards to `Done` without ever moving cards backwards.
  */
 export class GitHubPromotionFinalizerAdapter implements PromotionFinalizerPort {
-  private readonly issueToken: string;
+  private readonly issueToken?: string;
+  private readonly skipLabel: boolean;
   private readonly projectToken?: string;
   private readonly boardConfig?: ProjectBoardConfig;
   private readonly qaApprovedLabel: string;
@@ -189,10 +191,15 @@ export class GitHubPromotionFinalizerAdapter implements PromotionFinalizerPort {
   private readonly fetchFn: HttpFetchFn;
 
   constructor(options: GitHubPromotionFinalizerOptions) {
-    if (!options.issueToken || options.issueToken.trim().length === 0) {
-      throw new Error('GitHubPromotionFinalizerAdapter requires a non-empty issueToken.');
+    this.skipLabel = options.skipLabel === true;
+    if (!this.skipLabel && (!options.issueToken || options.issueToken.trim().length === 0)) {
+      throw new Error(
+        'GitHubPromotionFinalizerAdapter requires a non-empty issueToken unless skipLabel is true.'
+      );
     }
-    this.issueToken = options.issueToken;
+    if (options.issueToken !== undefined && options.issueToken.trim().length > 0) {
+      this.issueToken = options.issueToken;
+    }
     if (options.projectToken !== undefined && options.projectToken.trim().length > 0) {
       this.projectToken = options.projectToken;
     }
@@ -219,14 +226,18 @@ export class GitHubPromotionFinalizerAdapter implements PromotionFinalizerPort {
 
     const outcomes: TicketPromotionOutcome[] = [];
     for (const issueNumber of uniqueIssueNumbers) {
-      const labelOutcome = await this.addQaApprovedLabel(request.repository, issueNumber);
-      if (labelOutcome === 'not_found') {
-        outcomes.push({
-          issueNumber,
-          labelAdded: false,
-          boardTransition: 'noop_not_an_issue',
-        });
-        continue;
+      let labelAdded = false;
+      if (!this.skipLabel) {
+        const labelOutcome = await this.addQaApprovedLabel(request.repository, issueNumber);
+        if (labelOutcome === 'not_found') {
+          outcomes.push({
+            issueNumber,
+            labelAdded: false,
+            boardTransition: 'noop_not_an_issue',
+          });
+          continue;
+        }
+        labelAdded = true;
       }
 
       const boardTransition = await this.advanceBoardCardToDone(
@@ -236,7 +247,7 @@ export class GitHubPromotionFinalizerAdapter implements PromotionFinalizerPort {
 
       outcomes.push({
         issueNumber,
-        labelAdded: true,
+        labelAdded,
         boardTransition,
       });
     }
@@ -248,6 +259,9 @@ export class GitHubPromotionFinalizerAdapter implements PromotionFinalizerPort {
     repository: string,
     issueNumber: number
   ): Promise<'added' | 'not_found'> {
+    if (!this.issueToken) {
+      throw new Error('Missing issueToken while attempting to label issue.');
+    }
     const response = await this.restRequest(
       'POST',
       `/repos/${repository}/issues/${issueNumber}/labels`,

@@ -70,18 +70,24 @@ export async function runFinalizePromotionCli(
 ): Promise<readonly TicketPromotionOutcome[]> {
   const repository = requireEnv(deps.env, 'GATEKEEPER_REPOSITORY');
   const headSha = requireEnv(deps.env, 'GATEKEEPER_HEAD_SHA');
-  const issueToken = requireEnv(deps.env, 'ISSUE_WRITE_TOKEN');
+  const skipLabel = deps.env.GATEKEEPER_SKIP_LABEL?.trim().toLowerCase() === 'true';
+  const issueToken = skipLabel
+    ? deps.env.ISSUE_WRITE_TOKEN?.trim()
+    : requireEnv(deps.env, 'ISSUE_WRITE_TOKEN');
   const ticketNumbers = parseTicketNumbers(deps.env.GATEKEEPER_TICKET_NUMBERS);
 
   if (ticketNumbers.length === 0) {
     return [];
   }
 
-  const projectToken = deps.env.PROJECT_TOKEN?.trim();
+  const projectToken = skipLabel
+    ? requireEnv(deps.env, 'PROJECT_TOKEN')
+    : deps.env.PROJECT_TOKEN?.trim();
   const boardConfig = projectToken ? resolveBoardConfig(deps.env) : undefined;
 
   const finalizer = new GitHubPromotionFinalizerAdapter({
-    issueToken,
+    ...(issueToken ? { issueToken } : {}),
+    skipLabel,
     ...(projectToken ? { projectToken } : {}),
     ...(boardConfig ? { boardConfig } : {}),
     ...(deps.fetchFn ? { fetchFn: deps.fetchFn } : {}),

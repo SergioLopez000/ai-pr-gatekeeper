@@ -1,6 +1,6 @@
 # Drop-in replacement for `.github/workflows/promote.yml` in `SergioLopez000/android-book-tracker`.
 # Evaluates `origin/main..dev` against linked Issues, `test:*` labels, and `openspec/` specs
-# on a dedicated self-hosted runner before promoting `dev` -> `main` (staging).
+# on a dedicated self-hosted runner before fast-forwarding `dev` -> `main` (staging).
 # Only escalates to the `staging` Environment human reviewer when `decision == ESCALATE_HUMAN`.
 name: Promote dev to staging
 
@@ -27,13 +27,14 @@ jobs:
     permissions:
       contents: read
       checks: read
+      issues: write
     outputs:
       sha: "${{ steps.target.outputs.sha }}"
       decision: "${{ steps.evaluate.outputs.decision }}"
       linked_tickets: "${{ steps.evaluate.outputs.linked_tickets }}"
     steps:
       - name: Checkout target repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           fetch-depth: 0
           path: target-repo
@@ -72,9 +73,9 @@ jobs:
             echo "::error::Latest ci-gate on $SHA is $state, expected completed/success"; exit 1
           fi
 
-      # Replace `SergioLopez000/ai-pr-gatekeeper` and `ref` with your pinned gatekeeper SHA/tag.
+      # Pin `ref` to the immutable commit SHA of `SergioLopez000/ai-pr-gatekeeper`.
       - name: Checkout exogenous gatekeeper
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           repository: "SergioLopez000/ai-pr-gatekeeper"
           ref: "main"
@@ -106,16 +107,9 @@ jobs:
           GATEKEEPER_TIMEOUT_SECONDS: "180"
         run: node gatekeeper/dist/src/cli/evaluate-snapshot.cli.js
 
-      - name: Mint ephemeral GitHub App publisher token
-        id: app-token
-        uses: actions/create-github-app-token@v1
-        with:
-          app-id: "${{ secrets.GATEKEEPER_APP_ID }}"
-          private-key: "${{ secrets.GATEKEEPER_PRIVATE_KEY }}"
-
       - name: Step C - Publish QA report on linked issues
         env:
-          PUBLISHER_TOKEN: "${{ steps.app-token.outputs.token }}"
+          PUBLISHER_TOKEN: "${{ github.token }}"
           GATEKEEPER_REPOSITORY: "${{ github.repository }}"
           GATEKEEPER_HEAD_SHA: "${{ steps.target.outputs.sha }}"
           GATEKEEPER_PULL_NUMBER: "0"
@@ -129,12 +123,14 @@ jobs:
     if: needs.ai-qa-gate.outputs.decision == 'ESCALATE_HUMAN'
     runs-on: ubuntu-24.04
     environment: staging
+    permissions:
+      contents: read
     steps:
       - name: Confirm human escalation sign-off
         run: echo "Human staging approval granted for ${{ needs.ai-qa-gate.outputs.sha }}."
 
   promote:
-    name: Fast-forward main and finalize board
+    name: Fast-forward main and label issues
     needs: [ai-qa-gate, human-approval]
     if: >-
       always() &&
@@ -149,7 +145,7 @@ jobs:
       issues: write
     steps:
       - name: Checkout target repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           fetch-depth: 0
           path: target-repo
@@ -162,19 +158,57 @@ jobs:
           git push origin "${SHA}:refs/heads/main"
           echo "### Promoted \`${SHA}\` to main (staging)" >> "$GITHUB_STEP_SUMMARY"
 
+      - name: Setup Node.js 20
+        if: needs.ai-qa-gate.outputs.linked_tickets != ''
+        uses: actions/setup-node@v7
+        with:
+          node-version: "20"
+
       - name: Checkout exogenous gatekeeper
         if: needs.ai-qa-gate.outputs.linked_tickets != ''
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           repository: "SergioLopez000/ai-pr-gatekeeper"
           ref: "main"
           path: gatekeeper
           persist-credentials: false
 
-      - name: Finalize promoted issues and Libros Leidos board
+      - name: Label promoted issues with qa:approved
         if: needs.ai-qa-gate.outputs.linked_tickets != ''
         env:
           ISSUE_WRITE_TOKEN: "${{ github.token }}"
+          GATEKEEPER_REPOSITORY: "${{ github.repository }}"
+          GATEKEEPER_HEAD_SHA: "${{ needs.ai-qa-gate.outputs.sha }}"
+          GATEKEEPER_TICKET_NUMBERS: "${{ needs.ai-qa-gate.outputs.linked_tickets }}"
+        run: |
+          npm ci --prefix gatekeeper
+          npm run --prefix gatekeeper build
+          node gatekeeper/dist/src/cli/finalize-promotion.cli.js
+
+  board-done:
+    name: Move Libros Leidos cards to Done
+    needs: [ai-qa-gate, promote]
+    if: needs.promote.result == 'success' && needs.ai-qa-gate.outputs.linked_tickets != ''
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - name: Setup Node.js 20
+        uses: actions/setup-node@v7
+        with:
+          node-version: "20"
+
+      - name: Checkout exogenous gatekeeper
+        uses: actions/checkout@v7
+        with:
+          repository: "SergioLopez000/ai-pr-gatekeeper"
+          ref: "main"
+          path: gatekeeper
+          persist-credentials: false
+
+      - name: Advance Project #2 cards to Done
+        env:
+          GATEKEEPER_SKIP_LABEL: "true"
           PROJECT_TOKEN: "${{ secrets.PROJECT_TOKEN }}"
           GATEKEEPER_REPOSITORY: "${{ github.repository }}"
           GATEKEEPER_HEAD_SHA: "${{ needs.ai-qa-gate.outputs.sha }}"
