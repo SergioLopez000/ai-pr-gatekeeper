@@ -1,0 +1,23 @@
+{
+  "name": "ai-pr-gatekeeper",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=20.11.0"
+  },
+  "scripts": {
+    "clean": "rm -rf dist",
+    "typecheck": "tsc --noEmit",
+    "build": "npm run clean && tsc",
+    "test": "npm run build && node --test dist/tests",
+    "cli:collect": "node dist/src/cli/collect-snapshot.cli.js",
+    "cli:evaluate": "node dist/src/cli/evaluate-snapshot.cli.js",
+    "cli:publish": "node dist/src/cli/publish-verdict.cli.js",
+    "cli:finalize": "node dist/src/cli/finalize-promotion.cli.js"
+  },
+  "devDependencies": {
+    "@types/node": "^20.14.0",
+    "typescript": "^5.6.0"
+  }
+}

@@ -1,0 +1,185 @@
+# Drop-in replacement for `.github/workflows/promote.yml` in `SergioLopez000/android-book-tracker`.
+# Evaluates `origin/main..dev` against linked Issues, `test:*` labels, and `openspec/` specs
+# on a dedicated self-hosted runner before promoting `dev` -> `main` (staging).
+# Only escalates to the `staging` Environment human reviewer when `decision == ESCALATE_HUMAN`.
+name: Promote dev to staging
+
+on:
+  workflow_dispatch:
+    inputs:
+      sha:
+        description: "Commit on dev to promote (defaults to the current dev head)"
+        required: false
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: promote-staging
+  cancel-in-progress: false
+
+jobs:
+  ai-qa-gate:
+    name: AI QA Gate (dev -> main)
+    if: github.ref == 'refs/heads/dev'
+    runs-on: [self-hosted, ai-gatekeeper]
+    permissions:
+      contents: read
+      checks: read
+    outputs:
+      sha: "${{ steps.target.outputs.sha }}"
+      decision: "${{ steps.evaluate.outputs.decision }}"
+      linked_tickets: "${{ steps.evaluate.outputs.linked_tickets }}"
+    steps:
+      - name: Checkout target repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          path: target-repo
+          persist-credentials: false
+
+      - name: Resolve and validate fast-forward commit
+        id: target
+        working-directory: target-repo
+        env:
+          INPUT_SHA: "${{ inputs.sha }}"
+        run: |
+          sha="${INPUT_SHA:-$(git rev-parse origin/dev)}"
+          sha="$(git rev-parse --verify "${sha}^{commit}")"
+          git merge-base --is-ancestor "$sha" origin/dev \
+            || { echo "::error::$sha is not on dev"; exit 1; }
+          git merge-base --is-ancestor origin/main "$sha" \
+            || { echo "::error::main is not an ancestor of $sha; fast-forward impossible"; exit 1; }
+          git checkout --detach "$sha"
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+
+      - name: Require a green ci-gate on the commit
+        env:
+          GH_TOKEN: "${{ github.token }}"
+          SHA: "${{ steps.target.outputs.sha }}"
+          ACTIONS_APP_ID: "15368"
+        run: |
+          runs="$(gh api --paginate \
+            "repos/${GITHUB_REPOSITORY}/commits/${SHA}/check-runs?check_name=ci-gate&filter=latest" \
+            | jq -s --argjson app "$ACTIONS_APP_ID" \
+              '[.[].check_runs[] | select(.app.id == $app)]')"
+          if [ "$(jq 'length' <<<"$runs")" -eq 0 ]; then
+            echo "::error::No ci-gate check-run found on $SHA"; exit 1
+          fi
+          state="$(jq -r 'sort_by(.started_at) | last | "\(.status)/\(.conclusion)"' <<<"$runs")"
+          if [ "$state" != "completed/success" ]; then
+            echo "::error::Latest ci-gate on $SHA is $state, expected completed/success"; exit 1
+          fi
+
+      # Replace `SergioLopez000/ai-pr-gatekeeper` and `ref` with your pinned gatekeeper SHA/tag.
+      - name: Checkout exogenous gatekeeper
+        uses: actions/checkout@v4
+        with:
+          repository: "SergioLopez000/ai-pr-gatekeeper"
+          ref: "main"
+          path: gatekeeper
+          persist-credentials: false
+
+      - name: Build gatekeeper
+        run: |
+          npm ci --prefix gatekeeper
+          npm run --prefix gatekeeper build
+
+      - name: Step A - Collect promotion snapshot (read-only)
+        env:
+          GITHUB_READ_TOKEN: "${{ github.token }}"
+          GATEKEEPER_REPOSITORY: "${{ github.repository }}"
+          GATEKEEPER_HEAD_SHA: "${{ steps.target.outputs.sha }}"
+          GATEKEEPER_PULL_NUMBER: "0"
+          GATEKEEPER_BASE_REF: "main"
+          GATEKEEPER_HEAD_REF: "dev"
+          GATEKEEPER_SNAPSHOT_PATH: "${{ runner.temp }}/gatekeeper-snapshot-${{ github.run_id }}.json"
+        run: node gatekeeper/dist/src/cli/collect-snapshot.cli.js
+
+      - name: Step B - Evaluate in clean-room (zero tokens)
+        id: evaluate
+        env:
+          GATEKEEPER_SNAPSHOT_PATH: "${{ runner.temp }}/gatekeeper-snapshot-${{ github.run_id }}.json"
+          GATEKEEPER_WORKSPACE_ROOT: "${{ github.workspace }}/target-repo"
+          GATEKEEPER_VERDICT_PATH: "${{ runner.temp }}/gatekeeper-verdict-${{ github.run_id }}.json"
+          GATEKEEPER_TIMEOUT_SECONDS: "180"
+        run: node gatekeeper/dist/src/cli/evaluate-snapshot.cli.js
+
+      - name: Mint ephemeral GitHub App publisher token
+        id: app-token
+        uses: actions/create-github-app-token@v1
+        with:
+          app-id: "${{ secrets.GATEKEEPER_APP_ID }}"
+          private-key: "${{ secrets.GATEKEEPER_PRIVATE_KEY }}"
+
+      - name: Step C - Publish QA report on linked issues
+        env:
+          PUBLISHER_TOKEN: "${{ steps.app-token.outputs.token }}"
+          GATEKEEPER_REPOSITORY: "${{ github.repository }}"
+          GATEKEEPER_HEAD_SHA: "${{ steps.target.outputs.sha }}"
+          GATEKEEPER_PULL_NUMBER: "0"
+          GATEKEEPER_FAIL_MODE: "promotion-gate"
+          GATEKEEPER_VERDICT_PATH: "${{ runner.temp }}/gatekeeper-verdict-${{ github.run_id }}.json"
+        run: node gatekeeper/dist/src/cli/publish-verdict.cli.js
+
+  human-approval:
+    name: Human Staging Approval (Escalated)
+    needs: [ai-qa-gate]
+    if: needs.ai-qa-gate.outputs.decision == 'ESCALATE_HUMAN'
+    runs-on: ubuntu-24.04
+    environment: staging
+    steps:
+      - name: Confirm human escalation sign-off
+        run: echo "Human staging approval granted for ${{ needs.ai-qa-gate.outputs.sha }}."
+
+  promote:
+    name: Fast-forward main and finalize board
+    needs: [ai-qa-gate, human-approval]
+    if: >-
+      always() &&
+      needs.ai-qa-gate.result == 'success' &&
+      (
+        needs.ai-qa-gate.outputs.decision == 'APPROVE' ||
+        (needs.ai-qa-gate.outputs.decision == 'ESCALATE_HUMAN' && needs.human-approval.result == 'success')
+      )
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      issues: write
+    steps:
+      - name: Checkout target repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          path: target-repo
+
+      - name: Fast-forward main
+        working-directory: target-repo
+        env:
+          SHA: "${{ needs.ai-qa-gate.outputs.sha }}"
+        run: |
+          git push origin "${SHA}:refs/heads/main"
+          echo "### Promoted \`${SHA}\` to main (staging)" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Checkout exogenous gatekeeper
+        if: needs.ai-qa-gate.outputs.linked_tickets != ''
+        uses: actions/checkout@v4
+        with:
+          repository: "SergioLopez000/ai-pr-gatekeeper"
+          ref: "main"
+          path: gatekeeper
+          persist-credentials: false
+
+      - name: Finalize promoted issues and Libros Leidos board
+        if: needs.ai-qa-gate.outputs.linked_tickets != ''
+        env:
+          ISSUE_WRITE_TOKEN: "${{ github.token }}"
+          PROJECT_TOKEN: "${{ secrets.PROJECT_TOKEN }}"
+          GATEKEEPER_REPOSITORY: "${{ github.repository }}"
+          GATEKEEPER_HEAD_SHA: "${{ needs.ai-qa-gate.outputs.sha }}"
+          GATEKEEPER_TICKET_NUMBERS: "${{ needs.ai-qa-gate.outputs.linked_tickets }}"
+        run: |
+          npm ci --prefix gatekeeper
+          npm run --prefix gatekeeper build
+          node gatekeeper/dist/src/cli/finalize-promotion.cli.js

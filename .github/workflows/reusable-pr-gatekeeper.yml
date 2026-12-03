@@ -1,0 +1,97 @@
+name: Reusable PR Gatekeeper
+
+on:
+  workflow_call:
+    inputs:
+      gatekeeper-ref:
+        description: "Immutable commit SHA or tag of the ai-pr-gatekeeper repository."
+        required: false
+        type: string
+        default: "main"
+      agy-model:
+        description: "Optional model override for agy."
+        required: false
+        type: string
+        default: ""
+      timeout-seconds:
+        description: "Evaluation timeout in seconds."
+        required: false
+        type: string
+        default: "180"
+    secrets:
+      GATEKEEPER_APP_ID:
+        description: "GitHub App ID for the exogenous reviewer bot."
+        required: true
+      GATEKEEPER_PRIVATE_KEY:
+        description: "GitHub App private key for the exogenous reviewer bot."
+        required: true
+
+permissions:
+  contents: read
+  pull-requests: read
+  checks: read
+
+jobs:
+  review:
+    name: Exogenous AI PR Review
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: [self-hosted, ai-gatekeeper]
+    concurrency:
+      group: pr-gatekeeper-${{ github.repository }}-${{ github.event.pull_request.number }}
+      cancel-in-progress: true
+    steps:
+      - name: Checkout target PR commit (read-only)
+        uses: actions/checkout@v4
+        with:
+          ref: "${{ github.event.pull_request.head.sha }}"
+          path: target-repo
+          persist-credentials: false
+
+      - name: Checkout exogenous gatekeeper
+        uses: actions/checkout@v4
+        with:
+          repository: "${{ github.repository_owner }}/ai-pr-gatekeeper"
+          ref: "${{ inputs.gatekeeper-ref }}"
+          path: gatekeeper
+          persist-credentials: false
+
+      - name: Build gatekeeper
+        run: |
+          npm ci --prefix gatekeeper
+          npm run --prefix gatekeeper build
+
+      - name: Step 1 - Collect sanitized PR snapshot
+        env:
+          GITHUB_READ_TOKEN: "${{ github.token }}"
+          GATEKEEPER_REPOSITORY: "${{ github.repository }}"
+          GATEKEEPER_HEAD_SHA: "${{ github.event.pull_request.head.sha }}"
+          GATEKEEPER_PULL_NUMBER: "${{ github.event.pull_request.number }}"
+          GATEKEEPER_SNAPSHOT_PATH: "${{ runner.temp }}/gatekeeper-snapshot-${{ github.run_id }}.json"
+        run: node gatekeeper/dist/src/cli/collect-snapshot.cli.js
+
+      - name: Step 2 - Evaluate in clean-room (zero tokens)
+        id: evaluate
+        env:
+          GATEKEEPER_SNAPSHOT_PATH: "${{ runner.temp }}/gatekeeper-snapshot-${{ github.run_id }}.json"
+          GATEKEEPER_WORKSPACE_ROOT: "${{ github.workspace }}/target-repo"
+          GATEKEEPER_VERDICT_PATH: "${{ runner.temp }}/gatekeeper-verdict-${{ github.run_id }}.json"
+          GATEKEEPER_AGY_MODEL: "${{ inputs.agy-model }}"
+          GATEKEEPER_TIMEOUT_SECONDS: "${{ inputs.timeout-seconds }}"
+        run: node gatekeeper/dist/src/cli/evaluate-snapshot.cli.js
+
+      - name: Mint ephemeral GitHub App publisher token
+        id: app-token
+        uses: actions/create-github-app-token@v1
+        with:
+          app-id: "${{ secrets.GATEKEEPER_APP_ID }}"
+          private-key: "${{ secrets.GATEKEEPER_PRIVATE_KEY }}"
+
+      - name: Step 3 - Publish commit-bound PR review
+        env:
+          PUBLISHER_TOKEN: "${{ steps.app-token.outputs.token }}"
+          GATEKEEPER_REPOSITORY: "${{ github.repository }}"
+          GATEKEEPER_HEAD_SHA: "${{ github.event.pull_request.head.sha }}"
+          GATEKEEPER_PULL_NUMBER: "${{ github.event.pull_request.number }}"
+          GATEKEEPER_FAIL_MODE: "strict"
+          GATEKEEPER_VERDICT_PATH: "${{ runner.temp }}/gatekeeper-verdict-${{ github.run_id }}.json"
+        run: node gatekeeper/dist/src/cli/publish-verdict.cli.js

@@ -1,0 +1,112 @@
+name: "AI PR Gatekeeper"
+description: "Exogenous, privilege-separated AI QA and PR gatekeeper using clean-room agy evaluation."
+
+inputs:
+  repository:
+    description: "Target repository in owner/name format."
+    required: false
+    default: "${{ github.repository }}"
+  head-sha:
+    description: "Exact commit SHA to evaluate and pin the final verdict against."
+    required: true
+  pull-number:
+    description: "Pull request number (use '0' for branch promotion ranges such as dev -> main)."
+    required: false
+    default: "0"
+  base-ref:
+    description: "Base branch reference for promotion range diffs."
+    required: false
+    default: "main"
+  head-ref:
+    description: "Head branch reference for promotion range diffs."
+    required: false
+    default: "dev"
+  workspace-root:
+    description: "Checked-out repository directory inspected in read-only mode."
+    required: false
+    default: "${{ github.workspace }}"
+  github-read-token:
+    description: "Read-only GitHub token used exclusively in Step 1 to fetch PR/ticket context."
+    required: true
+  publisher-token:
+    description: "Write-scoped token used exclusively in Step 3 to publish the validated verdict."
+    required: true
+  fail-mode:
+    description: "Exit code mode: 'strict' fails on REQUEST_CHANGES or ESCALATE_HUMAN; 'promotion-gate' fails only on REQUEST_CHANGES."
+    required: false
+    default: "strict"
+  agy-bin:
+    description: "Path or command name for the agy CLI binary."
+    required: false
+    default: "agy"
+  agy-model:
+    description: "Optional model identifier passed to agy --model."
+    required: false
+    default: ""
+  timeout-seconds:
+    description: "Maximum execution time in seconds for the AI evaluation step."
+    required: false
+    default: "180"
+
+outputs:
+  decision:
+    description: "Authoritative gatekeeper decision (APPROVE, REQUEST_CHANGES, or ESCALATE_HUMAN)."
+    value: "${{ steps.evaluate.outputs.decision }}"
+  risk-level:
+    description: "Deterministic blast-radius risk classification (LOW, MEDIUM, or CRITICAL)."
+    value: "${{ steps.evaluate.outputs.risk_level }}"
+  should-fail-check:
+    description: "Whether the strict status check should fail ('true' or 'false')."
+    value: "${{ steps.evaluate.outputs.should_fail_check }}"
+  linked-tickets:
+    description: "Comma-separated list of linked issue numbers resolved for this change."
+    value: "${{ steps.evaluate.outputs.linked_tickets }}"
+  verdict-path:
+    description: "Filesystem path to the validated verdict JSON artifact."
+    value: "${{ steps.evaluate.outputs.verdict_path }}"
+
+runs:
+  using: "composite"
+  steps:
+    - name: Build gatekeeper (if dist missing)
+      shell: bash
+      run: |
+        if [ ! -f "${GITHUB_ACTION_PATH}/dist/src/cli/evaluate-snapshot.cli.js" ]; then
+          npm ci --prefix "${GITHUB_ACTION_PATH}"
+          npm run --prefix "${GITHUB_ACTION_PATH}" build
+        fi
+
+    - name: Step 1 - Collect read-only snapshot
+      shell: bash
+      env:
+        GITHUB_READ_TOKEN: "${{ inputs.github-read-token }}"
+        GATEKEEPER_REPOSITORY: "${{ inputs.repository }}"
+        GATEKEEPER_HEAD_SHA: "${{ inputs.head-sha }}"
+        GATEKEEPER_PULL_NUMBER: "${{ inputs.pull-number }}"
+        GATEKEEPER_BASE_REF: "${{ inputs.base-ref }}"
+        GATEKEEPER_HEAD_REF: "${{ inputs.head-ref }}"
+        GATEKEEPER_SNAPSHOT_PATH: "${{ runner.temp }}/gatekeeper-snapshot-${{ github.run_id }}.json"
+      run: node "${GITHUB_ACTION_PATH}/dist/src/cli/collect-snapshot.cli.js"
+
+    - name: Step 2 - Evaluate in clean-room (zero tokens)
+      id: evaluate
+      shell: bash
+      env:
+        GATEKEEPER_SNAPSHOT_PATH: "${{ runner.temp }}/gatekeeper-snapshot-${{ github.run_id }}.json"
+        GATEKEEPER_WORKSPACE_ROOT: "${{ inputs.workspace-root }}"
+        GATEKEEPER_VERDICT_PATH: "${{ runner.temp }}/gatekeeper-verdict-${{ github.run_id }}.json"
+        GATEKEEPER_AGY_BIN: "${{ inputs.agy-bin }}"
+        GATEKEEPER_AGY_MODEL: "${{ inputs.agy-model }}"
+        GATEKEEPER_TIMEOUT_SECONDS: "${{ inputs.timeout-seconds }}"
+      run: node "${GITHUB_ACTION_PATH}/dist/src/cli/evaluate-snapshot.cli.js"
+
+    - name: Step 3 - Publish commit-bound verdict
+      shell: bash
+      env:
+        PUBLISHER_TOKEN: "${{ inputs.publisher-token }}"
+        GATEKEEPER_REPOSITORY: "${{ inputs.repository }}"
+        GATEKEEPER_HEAD_SHA: "${{ inputs.head-sha }}"
+        GATEKEEPER_PULL_NUMBER: "${{ inputs.pull-number }}"
+        GATEKEEPER_FAIL_MODE: "${{ inputs.fail-mode }}"
+        GATEKEEPER_VERDICT_PATH: "${{ runner.temp }}/gatekeeper-verdict-${{ github.run_id }}.json"
+      run: node "${GITHUB_ACTION_PATH}/dist/src/cli/publish-verdict.cli.js"
