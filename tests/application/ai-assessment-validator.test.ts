@@ -73,6 +73,34 @@ describe('parseAndValidateAiAssessment', () => {
     assert.equal(result.findings[0]?.severity, 'BLOCKING');
   });
 
+  it('unwraps agy --output-format json --json-schema structured_output envelopes', () => {
+    const envelope = JSON.stringify({
+      conversation_id: 'conv-structured-1',
+      status: 'SUCCESS',
+      response: 'ignored fallback text',
+      structured_output: {
+        recommendation: 'APPROVE',
+        summary: 'All acceptance criteria and unit tests verified.',
+        specCompliance: {
+          satisfied: true,
+          rationale: 'OpenSpec contract satisfied.',
+        },
+        testQuality: {
+          adequate: true,
+          rationale: 'Meaningful assertions verified.',
+        },
+        findings: [],
+      },
+    });
+
+    const result = parseAndValidateAiAssessment(envelope);
+
+    assert.equal(result.recommendation, 'APPROVE');
+    assert.equal(result.specCompliance.satisfied, true);
+    assert.equal(result.testQuality.adequate, true);
+    assert.deepEqual(result.findings, []);
+  });
+
   it('rejects error envelopes, invalid enums, and missing required fields', () => {
     assert.throws(
       () =>

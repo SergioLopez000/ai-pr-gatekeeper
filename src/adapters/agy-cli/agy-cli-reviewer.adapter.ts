@@ -192,13 +192,14 @@ function redactAssessment(assessment: AiReviewAssessment): AiReviewAssessment {
 }
 
 /**
- * Clean-room `AiReviewerPort` implementation backed by `agy --print`.
+ * Clean-room `AiReviewerPort` implementation backed by headless `agy` stdin print mode.
  *
  * SECURITY: Repository inspection occurs exclusively inside Node.js via
  * `CodeInspectorPort`. `agy` is executed inside an empty temporary directory
  * (`cleanRoomDir`) with `shell: false`, `--mode plan`, `--sandbox`,
- * `--disable-slash-commands`, and stripped environment variables so untrusted
- * repository `.agents/hooks.json` or `GEMINI.md` files are never discovered or run.
+ * `--disable-slash-commands`, `--settings '{"allowNonWorkspaceAccess":false}'`,
+ * and stripped environment variables so untrusted repository `.agents/hooks.json`
+ * or `GEMINI.md` files are never discovered or run.
  */
 export class AgyCliReviewerAdapter implements AiReviewerPort {
   private readonly agyBinaryPath: string;
@@ -248,7 +249,6 @@ export class AgyCliReviewerAdapter implements AiReviewerPort {
       );
 
       const args: string[] = [
-        '--print',
         '--input-format',
         'text',
         '--output-format',
@@ -262,7 +262,7 @@ export class AgyCliReviewerAdapter implements AiReviewerPort {
         '--print-timeout',
         `${this.timeoutSeconds}s`,
         '--settings',
-        JSON.stringify({ allowNonWorkspaceAccess: 'deny' }),
+        JSON.stringify({ allowNonWorkspaceAccess: false }),
       ];
 
       if (this.model) {

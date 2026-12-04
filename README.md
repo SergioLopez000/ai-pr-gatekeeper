@@ -111,6 +111,8 @@ Or call `.github/workflows/reusable-pr-gatekeeper.yml` from a centralized organi
 | `GATEKEEPER_HEAD_SHA` | `collect`, `publish`, `finalize` | Exact commit SHA evaluated and pinned. |
 | `GATEKEEPER_PULL_NUMBER` | `collect`, `publish` | PR number, or `0` for `baseRef..headSha` promotion mode. |
 | `GATEKEEPER_BASE_REF` / `GATEKEEPER_HEAD_REF` | `collect` | Branch refs for promotion compare diffs (`main` / `dev`). |
+| `GATEKEEPER_REQUIRED_CHECKS` | `collect` | Optional comma-separated required check-run names (e.g. `ci-gate`); when omitted, all non-self external check runs must pass. |
+| `GATEKEEPER_SELF_CHECKS` | `collect` | Optional comma-separated gatekeeper check-run names/prefixes excluded from CI gating. |
 | `GATEKEEPER_SNAPSHOT_PATH` | `collect`, `evaluate` | Path to the intermediate sanitized snapshot JSON. |
 | `GATEKEEPER_WORKSPACE_ROOT` | `evaluate` | Checked-out repository root for read-only inspection. |
 | `GATEKEEPER_VERDICT_PATH` | `evaluate`, `publish` | Path to the persisted `FinalReviewVerdict` JSON. |

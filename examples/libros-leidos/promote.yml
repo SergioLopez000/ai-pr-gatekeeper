@@ -96,6 +96,7 @@ jobs:
           GATEKEEPER_PULL_NUMBER: "0"
           GATEKEEPER_BASE_REF: "main"
           GATEKEEPER_HEAD_REF: "dev"
+          GATEKEEPER_REQUIRED_CHECKS: "ci-gate"
           GATEKEEPER_SNAPSHOT_PATH: "${{ runner.temp }}/gatekeeper-snapshot-${{ github.run_id }}.json"
         run: node gatekeeper/dist/src/cli/collect-snapshot.cli.js
 

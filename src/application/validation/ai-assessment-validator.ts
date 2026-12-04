@@ -129,6 +129,23 @@ function unwrapAgyEnvelope(parsed: unknown): unknown {
     throw new InvalidAiAssessmentError(`AI CLI envelope reported error: ${errorMessage}`);
   }
 
+  if (
+    'structured_output' in parsed &&
+    parsed.structured_output !== undefined &&
+    parsed.structured_output !== null
+  ) {
+    const structured = parsed.structured_output;
+    if (isRecord(structured)) {
+      return structured;
+    }
+    if (typeof structured === 'string') {
+      return parseJsonString(structured);
+    }
+    throw new InvalidAiAssessmentError(
+      'CLI envelope "structured_output" field must be a JSON object or string.'
+    );
+  }
+
   if ('response' in parsed) {
     const inner = parsed.response;
     if (typeof inner === 'string') {

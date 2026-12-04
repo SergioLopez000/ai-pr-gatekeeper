@@ -35,6 +35,10 @@ inputs:
     description: "Exit code mode: 'strict' fails on REQUEST_CHANGES or ESCALATE_HUMAN; 'promotion-gate' fails only on REQUEST_CHANGES."
     required: false
     default: "strict"
+  required-checks:
+    description: "Optional comma-separated required CI check-run names (for example 'ci-gate')."
+    required: false
+    default: ""
   agy-bin:
     description: "Path or command name for the agy CLI binary."
     required: false
@@ -85,6 +89,7 @@ runs:
         GATEKEEPER_PULL_NUMBER: "${{ inputs.pull-number }}"
         GATEKEEPER_BASE_REF: "${{ inputs.base-ref }}"
         GATEKEEPER_HEAD_REF: "${{ inputs.head-ref }}"
+        GATEKEEPER_REQUIRED_CHECKS: "${{ inputs.required-checks }}"
         GATEKEEPER_SNAPSHOT_PATH: "${{ runner.temp }}/gatekeeper-snapshot-${{ github.run_id }}.json"
       run: node "${GITHUB_ACTION_PATH}/dist/src/cli/collect-snapshot.cli.js"
 

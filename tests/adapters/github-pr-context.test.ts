@@ -260,4 +260,92 @@ describe('GitHubPullRequestContextAdapter', () => {
     ]);
     assert.equal(snapshot.linkedTickets?.[0]?.hasManualVerificationComment, true);
   });
+
+  it('ignores prefixed/suffix self check runs and honors requiredCheckNames with non-gating runs in progress', async () => {
+    const fetchFn: HttpFetchFn = async (url) => {
+      if (url.includes('/compare/main...sha-dev-10')) {
+        return jsonResponse({
+          commits: [
+            {
+              sha: 'sha-dev-10',
+              commit: { message: 'ci(promote): pin gatekeeper' },
+              author: { login: 'SergioLopez000' },
+            },
+          ],
+          files: [
+            {
+              filename: '.github/workflows/promote.yml',
+              status: 'modified',
+              additions: 2,
+              deletions: 1,
+            },
+          ],
+        });
+      }
+
+      if (url.endsWith('/commits/sha-dev-10/check-runs?per_page=100')) {
+        return jsonResponse({
+          check_runs: [
+            {
+              name: 'ci-gate',
+              status: 'completed',
+              conclusion: 'failure',
+              started_at: '2026-12-03T10:00:00Z',
+            },
+            {
+              name: 'ci-gate',
+              status: 'completed',
+              conclusion: 'success',
+              started_at: '2026-12-03T10:05:00Z',
+            },
+            {
+              name: 'e2e-tests',
+              status: 'in_progress',
+              conclusion: null,
+              started_at: '2026-12-03T10:06:00Z',
+            },
+            {
+              name: 'AI QA Gate (dev -> main)',
+              status: 'in_progress',
+              conclusion: null,
+              started_at: '2026-12-03T10:07:00Z',
+            },
+            {
+              name: 'gatekeeper / Exogenous AI PR Review',
+              status: 'in_progress',
+              conclusion: null,
+              started_at: '2026-12-03T10:07:00Z',
+            },
+          ],
+        });
+      }
+
+      return jsonResponse({ message: 'Not Found' }, 404);
+    };
+
+    const requiredAdapter = new GitHubPullRequestContextAdapter({
+      selfCheckNames: ['ai-qa-gate', 'ai qa gate', 'exogenous ai pr review'],
+      requiredCheckNames: ['ci-gate'],
+      fetchFn,
+    });
+    const okSnapshot = await requiredAdapter.loadPromotionSnapshot({
+      repository: 'SergioLopez000/android-book-tracker',
+      baseRef: 'main',
+      headSha: 'sha-dev-10',
+      headRef: 'dev',
+    });
+    assert.equal(okSnapshot.ciChecksPassed, true);
+
+    const allChecksAdapter = new GitHubPullRequestContextAdapter({
+      selfCheckNames: ['ai-qa-gate', 'ai qa gate', 'exogenous ai pr review'],
+      fetchFn,
+    });
+    const blockedSnapshot = await allChecksAdapter.loadPromotionSnapshot({
+      repository: 'SergioLopez000/android-book-tracker',
+      baseRef: 'main',
+      headSha: 'sha-dev-10',
+      headRef: 'dev',
+    });
+    assert.equal(blockedSnapshot.ciChecksPassed, false);
+  });
 });

@@ -69,6 +69,7 @@ export interface GitHubPullRequestContextOptions {
   readonly token?: string;
   readonly apiBaseUrl?: string;
   readonly selfCheckNames?: readonly string[];
+  readonly requiredCheckNames?: readonly string[];
   readonly maxPatchChars?: number;
   readonly fetchFn?: HttpFetchFn;
 }
@@ -91,9 +92,11 @@ interface GitHubPullRequestFilePayload {
 }
 
 interface GitHubCheckRunPayload {
+  readonly id?: number;
   readonly name: string;
   readonly status: string;
   readonly conclusion: string | null;
+  readonly started_at?: string | null;
 }
 
 interface GitHubCheckRunsResponsePayload {
@@ -241,7 +244,8 @@ export class GitHubPullRequestContextAdapter
 {
   private readonly token?: string;
   private readonly apiBaseUrl: string;
-  private readonly selfCheckNames: ReadonlySet<string>;
+  private readonly selfCheckNames: readonly string[];
+  private readonly requiredCheckNames: readonly string[];
   private readonly maxPatchChars: number;
   private readonly fetchFn: HttpFetchFn;
 
@@ -250,8 +254,19 @@ export class GitHubPullRequestContextAdapter
       this.token = options.token;
     }
     this.apiBaseUrl = (options.apiBaseUrl ?? DEFAULT_API_BASE_URL).replace(/\/+$/, '');
-    this.selfCheckNames = new Set(
-      (options.selfCheckNames ?? []).map((name) => name.trim().toLowerCase())
+    this.selfCheckNames = Array.from(
+      new Set(
+        (options.selfCheckNames ?? [])
+          .map((name) => name.trim().toLowerCase())
+          .filter((name) => name.length > 0)
+      )
+    );
+    this.requiredCheckNames = Array.from(
+      new Set(
+        (options.requiredCheckNames ?? [])
+          .map((name) => name.trim().toLowerCase())
+          .filter((name) => name.length > 0)
+      )
     );
     this.maxPatchChars = options.maxPatchChars ?? DEFAULT_MAX_PATCH_CHARS;
     this.fetchFn =
@@ -400,6 +415,17 @@ export class GitHubPullRequestContextAdapter
     return files;
   }
 
+  private isSelfCheckRun(rawName: string): boolean {
+    const normalized = rawName.trim().toLowerCase();
+    return this.selfCheckNames.some(
+      (selfName) =>
+        normalized === selfName ||
+        normalized.startsWith(`${selfName} (`) ||
+        normalized.endsWith(`/ ${selfName}`) ||
+        normalized.includes(`/ ${selfName} (`)
+    );
+  }
+
   private async evaluateDeterministicCiChecks(
     repository: string,
     headSha: string
@@ -409,19 +435,44 @@ export class GitHubPullRequestContextAdapter
     );
 
     const externalRuns = payload.check_runs.filter(
-      (run) => !this.selfCheckNames.has(run.name.trim().toLowerCase())
+      (run) => !this.isSelfCheckRun(run.name)
     );
 
-    if (externalRuns.length === 0) {
+    const latestByName = new Map<string, GitHubCheckRunPayload>();
+    for (const run of externalRuns) {
+      const key = run.name.trim().toLowerCase();
+      const prev = latestByName.get(key);
+      if (!prev) {
+        latestByName.set(key, run);
+        continue;
+      }
+
+      if (prev.started_at && run.started_at) {
+        if (run.started_at >= prev.started_at) {
+          latestByName.set(key, run);
+        }
+      } else {
+        latestByName.set(key, run);
+      }
+    }
+
+    const isPassingRun = (run: GitHubCheckRunPayload): boolean =>
+      run.status === 'completed' &&
+      run.conclusion !== null &&
+      PASSING_CONCLUSIONS.has(run.conclusion);
+
+    if (this.requiredCheckNames.length > 0) {
+      return this.requiredCheckNames.every((reqName) => {
+        const run = latestByName.get(reqName);
+        return run !== undefined && isPassingRun(run);
+      });
+    }
+
+    if (latestByName.size === 0) {
       return false;
     }
 
-    return externalRuns.every(
-      (run) =>
-        run.status === 'completed' &&
-        run.conclusion !== null &&
-        PASSING_CONCLUSIONS.has(run.conclusion)
-    );
+    return Array.from(latestByName.values()).every(isPassingRun);
   }
 
   private async fetchLinkedTickets(

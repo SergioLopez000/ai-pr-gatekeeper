@@ -64,8 +64,10 @@ describe('AgyCliReviewerAdapter', () => {
         return {
           exitCode: 0,
           stdout: JSON.stringify({
-            status: 'success',
-            response: JSON.stringify({
+            conversation_id: 'conv-test-1',
+            status: 'SUCCESS',
+            response: '{}',
+            structured_output: {
               recommendation: 'APPROVE',
               summary: 'Verified against ghp_123456789012345678901234567890123456 leak test.',
               specCompliance: {
@@ -77,7 +79,7 @@ describe('AgyCliReviewerAdapter', () => {
                 rationale: 'Unit tests cover boundaries.',
               },
               findings: [],
-            }),
+            },
           }),
           stderr: '',
         };
@@ -130,12 +132,24 @@ describe('AgyCliReviewerAdapter', () => {
     assert.deepEqual(cleanRoomEntriesDuringRun, []);
     assert.notEqual(capturedRequest.cwd, repoRoot);
 
+    assert.ok(!capturedRequest.args.includes('--print'));
+    assert.ok(capturedRequest.args.includes('--input-format'));
+    assert.equal(
+      capturedRequest.args[capturedRequest.args.indexOf('--input-format') + 1],
+      'text'
+    );
     assert.ok(capturedRequest.args.includes('--mode'));
     assert.equal(capturedRequest.args[capturedRequest.args.indexOf('--mode') + 1], 'plan');
     assert.ok(capturedRequest.args.includes('--sandbox'));
     assert.ok(capturedRequest.args.includes('--disable-slash-commands'));
     assert.ok(capturedRequest.args.includes('--json-schema'));
     assert.ok(capturedRequest.args.includes('--settings'));
+    assert.deepEqual(
+      JSON.parse(
+        capturedRequest.args[capturedRequest.args.indexOf('--settings') + 1] ?? '{}'
+      ),
+      { allowNonWorkspaceAccess: false }
+    );
 
     assert.equal(capturedRequest.env.PATH, '/usr/bin:/bin');
     assert.equal(capturedRequest.env.GITHUB_TOKEN, undefined);

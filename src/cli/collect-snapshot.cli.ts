@@ -51,8 +51,15 @@ export async function runCollectSnapshotCli(
   const baseRef = deps.env.GATEKEEPER_BASE_REF?.trim() || 'main';
   const headRef = deps.env.GATEKEEPER_HEAD_REF?.trim() || 'dev';
   const readToken = deps.env.GITHUB_READ_TOKEN?.trim();
-  const selfChecksRaw = deps.env.GATEKEEPER_SELF_CHECKS ?? 'ai-pr-gatekeeper,ai-qa-gate';
+  const selfChecksRaw =
+    deps.env.GATEKEEPER_SELF_CHECKS ??
+    'ai-pr-gatekeeper,ai-qa-gate,ai qa gate,exogenous ai pr review';
   const selfCheckNames = selfChecksRaw
+    .split(',')
+    .map((entry) => entry.trim())
+    .filter((entry) => entry.length > 0);
+  const requiredChecksRaw = deps.env.GATEKEEPER_REQUIRED_CHECKS ?? '';
+  const requiredCheckNames = requiredChecksRaw
     .split(',')
     .map((entry) => entry.trim())
     .filter((entry) => entry.length > 0);
@@ -60,6 +67,7 @@ export async function runCollectSnapshotCli(
   const adapter = new GitHubPullRequestContextAdapter({
     ...(readToken ? { token: readToken } : {}),
     selfCheckNames,
+    ...(requiredCheckNames.length > 0 ? { requiredCheckNames } : {}),
     ...(deps.fetchFn ? { fetchFn: deps.fetchFn } : {}),
   });
 
