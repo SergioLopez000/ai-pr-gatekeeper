@@ -106,6 +106,18 @@ describe('parseAndValidateAiAssessment', () => {
       () =>
         parseAndValidateAiAssessment(
           JSON.stringify({
+            status: 'SUCCESS',
+            response: '',
+            denied_actions: [{ action: 'command', display_name: 'Bash' }],
+          })
+        ),
+      /denied in headless mode: Bash/
+    );
+
+    assert.throws(
+      () =>
+        parseAndValidateAiAssessment(
+          JSON.stringify({
             status: 'error',
             error: 'Model timeout',
           })

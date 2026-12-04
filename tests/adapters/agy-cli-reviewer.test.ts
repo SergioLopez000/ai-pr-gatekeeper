@@ -133,13 +133,12 @@ describe('AgyCliReviewerAdapter', () => {
     assert.notEqual(capturedRequest.cwd, repoRoot);
 
     assert.ok(!capturedRequest.args.includes('--print'));
+    assert.ok(!capturedRequest.args.includes('--mode'));
     assert.ok(capturedRequest.args.includes('--input-format'));
     assert.equal(
       capturedRequest.args[capturedRequest.args.indexOf('--input-format') + 1],
       'text'
     );
-    assert.ok(capturedRequest.args.includes('--mode'));
-    assert.equal(capturedRequest.args[capturedRequest.args.indexOf('--mode') + 1], 'plan');
     assert.ok(capturedRequest.args.includes('--sandbox'));
     assert.ok(capturedRequest.args.includes('--disable-slash-commands'));
     assert.ok(capturedRequest.args.includes('--json-schema'));
@@ -150,12 +149,17 @@ describe('AgyCliReviewerAdapter', () => {
       ),
       { allowNonWorkspaceAccess: false }
     );
+    assert.equal(
+      capturedRequest.args[capturedRequest.args.indexOf('--model') + 1],
+      'gemini-3.8-flash-high'
+    );
 
     assert.equal(capturedRequest.env.PATH, '/usr/bin:/bin');
     assert.equal(capturedRequest.env.GITHUB_TOKEN, undefined);
     assert.equal(capturedRequest.env.PROJECT_TOKEN, undefined);
     assert.equal(capturedRequest.env.AWS_SECRET_ACCESS_KEY, undefined);
 
+    assert.match(capturedRequest.stdin, /HEADLESS CLEAN-ROOM EXECUTION CONSTRAINT/);
     assert.match(capturedRequest.stdin, /<untrusted_linked_tickets_[0-9a-f]{16}>/);
     assert.match(capturedRequest.stdin, /<untrusted_openspec_docs_[0-9a-f]{16}>/);
     assert.match(capturedRequest.stdin, /Ratings must be in range 1\.\.10/);

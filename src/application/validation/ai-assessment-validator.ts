@@ -146,6 +146,25 @@ function unwrapAgyEnvelope(parsed: unknown): unknown {
     );
   }
 
+  if (
+    Array.isArray(parsed.denied_actions) &&
+    parsed.denied_actions.length > 0 &&
+    (typeof parsed.response !== 'string' || parsed.response.trim().length === 0)
+  ) {
+    const actions = parsed.denied_actions
+      .map((item) =>
+        isRecord(item) && typeof item.display_name === 'string'
+          ? item.display_name
+          : isRecord(item) && typeof item.action === 'string'
+            ? item.action
+            : 'unknown'
+      )
+      .join(', ');
+    throw new InvalidAiAssessmentError(
+      `AI CLI produced no output because tool action(s) were denied in headless mode: ${actions}`
+    );
+  }
+
   if ('response' in parsed) {
     const inner = parsed.response;
     if (typeof inner === 'string') {

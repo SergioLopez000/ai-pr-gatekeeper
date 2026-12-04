@@ -62,6 +62,7 @@ export interface AgyCliReviewerOptions {
 }
 
 const DEFAULT_AGY_BINARY = 'agy';
+const DEFAULT_AGY_MODEL = 'gemini-3.8-flash-high';
 const DEFAULT_TIMEOUT_SECONDS = 180;
 const DEFAULT_MAX_CONTEXT_FILES = 8;
 const DEFAULT_MAX_LINES_PER_FILE = 160;
@@ -196,17 +197,16 @@ function redactAssessment(assessment: AiReviewAssessment): AiReviewAssessment {
  *
  * SECURITY: Repository inspection occurs exclusively inside Node.js via
  * `CodeInspectorPort`. `agy` is executed inside an empty temporary directory
- * (`cleanRoomDir`) with `shell: false`, `--mode plan`, `--sandbox`,
- * `--disable-slash-commands`, `--settings '{"allowNonWorkspaceAccess":false}'`,
- * and stripped environment variables so untrusted repository `.agents/hooks.json`
- * or `GEMINI.md` files are never discovered or run.
+ * (`cleanRoomDir`) with `shell: false`, `--sandbox`, `--disable-slash-commands`,
+ * `--settings '{"allowNonWorkspaceAccess":false}'`, and stripped environment variables
+ * so untrusted repository `.agents/hooks.json` or `GEMINI.md` files are never discovered or run.
  */
 export class AgyCliReviewerAdapter implements AiReviewerPort {
   private readonly agyBinaryPath: string;
   private readonly timeoutSeconds: number;
   private readonly maxContextFiles: number;
   private readonly maxLinesPerFile: number;
-  private readonly model?: string;
+  private readonly model: string;
   private readonly envSource?: NodeJS.ProcessEnv;
   private readonly processRunner: CliProcessRunnerFn;
 
@@ -215,9 +215,7 @@ export class AgyCliReviewerAdapter implements AiReviewerPort {
     this.timeoutSeconds = options.timeoutSeconds ?? DEFAULT_TIMEOUT_SECONDS;
     this.maxContextFiles = options.maxContextFiles ?? DEFAULT_MAX_CONTEXT_FILES;
     this.maxLinesPerFile = options.maxLinesPerFile ?? DEFAULT_MAX_LINES_PER_FILE;
-    if (options.model !== undefined) {
-      this.model = options.model;
-    }
+    this.model = options.model?.trim() || DEFAULT_AGY_MODEL;
     if (options.envSource !== undefined) {
       this.envSource = options.envSource;
     }
@@ -255,19 +253,15 @@ export class AgyCliReviewerAdapter implements AiReviewerPort {
         'json',
         '--json-schema',
         schemaFilePath,
-        '--mode',
-        'plan',
         '--sandbox',
         '--disable-slash-commands',
         '--print-timeout',
         `${this.timeoutSeconds}s`,
         '--settings',
         JSON.stringify({ allowNonWorkspaceAccess: false }),
+        '--model',
+        this.model,
       ];
-
-      if (this.model) {
-        args.push('--model', this.model);
-      }
 
       const result = await this.processRunner({
         command: this.agyBinaryPath,
@@ -452,6 +446,12 @@ export class AgyCliReviewerAdapter implements AiReviewerPort {
     return [
       'You are an exogenous, strict QA and code review gatekeeper.',
       'Your task is to evaluate whether the code changes satisfy the linked ticket requirements, SDD specs, test requirements, and architecture/security invariants.',
+      '',
+      'HEADLESS CLEAN-ROOM EXECUTION CONSTRAINT:',
+      '- You are running non-interactively inside an EMPTY temporary directory with NO git repository, NO CodeGraph index, and NO interactive terminal.',
+      '- NEVER call or invoke ANY tools (no Bash/command execution, no file reads, no CodeGraph, no Engram/mem_* tools, no skills, and no subagents). Any tool call in headless mode is auto-denied and aborts your turn with empty output.',
+      '- All diff patches, file slices, linked tickets, and OpenSpec documents have ALREADY been collected and embedded inline below.',
+      '- Produce your final JSON assessment directly in this single turn.',
       '',
       'Evaluation Checklist:',
       '1. Specification & SDD Compliance: Verify every Acceptance Criterion, Security Criterion, and OpenSpec requirement against the diff and context.',
