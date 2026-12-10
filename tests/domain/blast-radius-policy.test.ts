@@ -182,6 +182,28 @@ describe('assessBlastRadius', () => {
     assert.equal(emptyResult.reasons[0]?.code, 'EMPTY_DIFF');
   });
 
+  it('never reports DIFF_TOO_LARGE when both size limits are unlimited', () => {
+    const hugeSnapshot = createSnapshot(
+      Array.from({ length: 120 }, (_, index) => ({
+        path: `src/module-${index}/file.ts`,
+        status: 'modified' as const,
+        additions: 80,
+        deletions: 20,
+      }))
+    );
+
+    const unlimited = assessBlastRadius(hugeSnapshot, {
+      maxAutoApproveChangedLines: Number.POSITIVE_INFINITY,
+      maxAutoApproveFiles: Number.POSITIVE_INFINITY,
+    });
+    assert.equal(unlimited.reasons.some((reason) => reason.code === 'DIFF_TOO_LARGE'), false);
+    assert.equal(unlimited.riskLevel, 'LOW');
+    assert.equal(unlimited.requiresHumanApproval, false);
+
+    const defaults = assessBlastRadius(hugeSnapshot);
+    assert.equal(defaults.reasons[0]?.code, 'DIFF_TOO_LARGE');
+  });
+
   it('escalates AI agent customization files and Gradle dependency manifests', () => {
     const agentFilesSnapshot = createSnapshot([
       {

@@ -9,6 +9,7 @@ import {
   type CliProcessRunnerFn,
 } from '../adapters/agy-cli/agy-cli-reviewer.adapter.js';
 import { LocalCodeInspectorAdapter } from '../adapters/local-repo/local-code-inspector.adapter.js';
+import { parseBlastRadiusConfigFromEnv } from './blast-radius-env.js';
 
 /**
  * Error thrown when write-privileged credentials are present in the
@@ -87,6 +88,8 @@ export async function runEvaluateSnapshotCli(
     'GATEKEEPER_TIMEOUT_SECONDS'
   );
 
+  const blastRadiusConfig = parseBlastRadiusConfigFromEnv(deps.env);
+
   const rawSnapshot = await fs.readFile(snapshotPath, 'utf8');
   const snapshot = JSON.parse(rawSnapshot) as PullRequestSnapshot;
 
@@ -103,6 +106,7 @@ export async function runEvaluateSnapshotCli(
     snapshot,
     inspector,
     aiReviewer,
+    blastRadiusConfig,
   });
 
   await fs.mkdir(path.dirname(verdictPath), { recursive: true });
